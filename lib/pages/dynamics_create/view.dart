@@ -73,30 +73,37 @@ class CreateDynPanel extends CommonRichTextPubPage {
     Pair<int, String>? topic,
     ({Object dynId, Object? repostDynId})? editConfig,
     VoidCallback? onSuccess,
-  }) => showModalBottomSheet(
-    context: context,
-    useSafeArea: true,
-    isScrollControlled: true,
-    builder: (context) => DynDraggableScrollableSheet(
-      snap: true,
-      expand: false,
-      initialChildSize: 1,
-      minChildSize: 0,
-      maxChildSize: 1,
-      snapSizes: const [1],
-      builder: (context, scrollController) => CreateDynPanel(
-        scrollController: scrollController,
-        title: title,
-        items: items,
-        pics: pics,
-        topic: topic,
-        isPrivate: isPrivate,
-        editConfig: editConfig,
-        replyOption: replyOption,
-        onSuccess: onSuccess,
+  }) {
+    // 图片上传与动态提交都需要登录态，未登录时不要进编辑页（否则会卡在提交/上传）
+    if (!Accounts.main.isLogin) {
+      SmartDialog.showToast('账号未登录');
+      return;
+    }
+    showModalBottomSheet(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (context) => DynDraggableScrollableSheet(
+        snap: true,
+        expand: false,
+        initialChildSize: 1,
+        minChildSize: 0,
+        maxChildSize: 1,
+        snapSizes: const [1],
+        builder: (context, scrollController) => CreateDynPanel(
+          scrollController: scrollController,
+          title: title,
+          items: items,
+          pics: pics,
+          topic: topic,
+          isPrivate: isPrivate,
+          editConfig: editConfig,
+          replyOption: replyOption,
+          onSuccess: onSuccess,
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {

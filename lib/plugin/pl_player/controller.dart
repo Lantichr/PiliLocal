@@ -39,6 +39,7 @@ import 'package:PiliPlus/utils/extension/box_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
+import 'package:PiliPlus/utils/local_watch_progress.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -1459,10 +1460,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     dynamic pgcType,
     VideoType? videoType,
   }) {
-    if (isLive ||
-        !enableHeart ||
-        progress == 0 ||
-        (playerStatus.isPaused && !isManual)) {
+    if (isLive || progress == 0) {
+      return null;
+    }
+
+    // 本地进度与账号无关：未登录、暂停观看记录时同样记录，供下次续播
+    _saveLocalProgress(progress);
+
+    if (!enableHeart || (playerStatus.isPaused && !isManual)) {
       return null;
     }
 
@@ -1498,6 +1503,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return send();
     }
     return null;
+  }
+
+  /// 保存本地播放进度（与账号无关），供未登录/暂停观看记录时续播
+  void _saveLocalProgress(int progress) {
+    final int? id = cid;
+    if (id == null || id <= 0) return;
+    if (progress < 0) {
+      // -1 表示已看完
+      LocalWatchProgress.markCompleted(id, durationInMilliseconds);
+      return;
+    }
+    LocalWatchProgress.put(id, progress * 1000);
+    final bvid = _bvid;
+    if (bvid != null && bvid.isNotEmpty) {
+      LocalWatchProgress.putLastCid(bvid, id);
+    }
   }
 
   void setPlayRepeat(PlayRepeat type) {

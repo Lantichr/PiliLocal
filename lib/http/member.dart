@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/common/constants.dart';
@@ -33,6 +34,8 @@ import 'package:PiliPlus/models_new/space/space_shop/data.dart';
 import 'package:PiliPlus/models_new/upower_rank/data.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
+import 'package:PiliPlus/utils/local_dyn_cache.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
 import 'package:dio/dio.dart';
@@ -311,7 +314,12 @@ abstract final class MemberHttp {
       ),
     );
     if (res.data['code'] == 0) {
-      return Success(MemberInfoModel.fromJson(res.data['data']));
+      final data = MemberInfoModel.fromJson(res.data['data']);
+      if (LocalFollow.enabled) {
+        // 未登录时关注状态来自本地（接口返回的是服务端的关注关系）
+        data.isFollowed = LocalFollow.isFollowed(mid);
+      }
+      return Success(data);
     } else {
       return Error(res.data['message']);
     }
@@ -439,7 +447,27 @@ abstract final class MemberHttp {
   static Future<LoadingState<DynamicsDataModel>> memberDynamic({
     String? offset,
     required int mid,
+    int depth = 0,
+    int retries = 0,
+    bool preferCache = false,
   }) async {
+    final isFirstPage = offset == null || offset.isEmpty;
+    // 首屏最多重试 2 次（服务端偶发空包/未登录态）；翻页不重试，避免滚动时重复请求
+    final maxRetries = isFirstPage ? 2 : 0;
+
+    // 未登录时首屏先用缓存立刻出内容，同时在后台静默刷新缓存
+    // （下拉刷新/点重试会先清掉首屏缓存，所以那两种情况仍然走网络）
+    if (preferCache &&
+        LocalFollow.enabled &&
+        depth == 0 &&
+        retries == 0 &&
+        isFirstPage) {
+      final cached = LocalDynCache.get(mid, offset);
+      if (cached != null) {
+        unawaited(_refreshCache(mid: mid, offset: offset));
+        return Success(DynamicsDataModel.fromJson(cached));
+      }
+    }
     String dmImgStr = Utils.base64EncodeRandomString(16, 64);
     String dmCoverImgStr = Utils.base64EncodeRandomString(32, 128);
     final params = await WbiSign.makSign({
@@ -469,17 +497,114 @@ abstract final class MemberHttp {
     );
     if (res.data['code'] == 0) {
       try {
-        DynamicsDataModel data = DynamicsDataModel.fromJson(res.data['data']);
-        if (data.loadNext == true) {
-          return await memberDynamic(offset: data.offset, mid: mid);
+        final rawData = res.data['data'];
+        DynamicsDataModel data = DynamicsDataModel.fromJson(rawData);
+        final next = data.offset;
+        final hasNext = next != null && next.isNotEmpty && next != offset;
+        if (data.loadNext == true && depth < 3) {
+          // 服务端表示"再取一页才能填满"：合并而不是丢掉当前页，
+          // 否则时间线上会跳过一段（看起来像突然跳到更早的动态）
+          final more = await memberDynamic(
+            offset: next,
+            mid: mid,
+            depth: depth + 1,
+            retries: retries,
+          );
+          if (more case Success(:final response)) {
+            return Success(mergeDyn(data, response));
+          }
+          return more;
+        }
+        if (data.items == null) {
+          // 服务端有时会先回一页"没有内容但指向下一页"的占位响应（items 为空），
+          // 继续往后取，免得页面先显示"没有数据"、还要用户自己点一次重试
+          if (hasNext && depth < 3) {
+            return await memberDynamic(
+              offset: next,
+              mid: mid,
+              depth: depth + 1,
+              retries: retries,
+            );
+          }
+          // 没有下一页却也没内容：偶发空包，稍等重取
+          if (retries < maxRetries) {
+            await Future<void>.delayed(
+              Duration(milliseconds: 900 * (retries + 1)),
+            );
+            return await memberDynamic(
+              offset: offset,
+              mid: mid,
+              depth: depth,
+              retries: retries + 1,
+            );
+          }
+          // 还是空：本地模式下退回缓存，别让页面显示"没有数据"
+          if (LocalFollow.enabled && rawData is Map) {
+            final cached = LocalDynCache.get(mid, offset);
+            if (cached != null) {
+              return Success(DynamicsDataModel.fromJson(cached));
+            }
+          }
+        } else if (LocalFollow.enabled && rawData is Map) {
+          // 未登录时把原始 data 存下来，供服务端抽风时兜底
+          LocalDynCache.put(mid, offset, Map<String, dynamic>.from(rawData));
         }
         return Success(data);
       } catch (e, s) {
         return Error('$e\n\n$s');
       }
     } else {
+      // 首屏偶发失败（buvid 尚未激活、风控抖动）：等一会儿自动重试
+      if (retries < maxRetries) {
+        await Future<void>.delayed(
+          Duration(milliseconds: 1000 * (retries + 1)),
+        );
+        return memberDynamic(
+          mid: mid,
+          depth: depth,
+          retries: retries + 1,
+        );
+      }
+      // 本地模式下有缓存就先用缓存顶上
+      if (LocalFollow.enabled) {
+        final cached = LocalDynCache.get(mid, offset);
+        if (cached != null) {
+          return Success(DynamicsDataModel.fromJson(cached));
+        }
+      }
       return Error(errorMsg[res.data['code']] ?? res.data['message']);
     }
+  }
+
+  /// 把两页动态合并成一页（按 idStr 去重），游标用后面那页的。
+  /// 公开是为了让单测能覆盖"服务端 load_next 时连取几页"的合并逻辑。
+  static DynamicsDataModel mergeDyn(
+    DynamicsDataModel first,
+    DynamicsDataModel second,
+  ) {
+    final ids = <String>{};
+    final items = <DynamicItemModel>[];
+    for (final item in [...?first.items, ...?second.items]) {
+      final id = item.idStr?.toString();
+      if (id == null || ids.add(id)) items.add(item);
+    }
+    return first
+      ..items = items.isEmpty ? null : items
+      ..offset = second.offset
+      ..hasMore = second.hasMore
+      ..total = second.total
+      ..loadNext = false;
+  }
+
+  /// 后台静默刷新缓存，失败就算了（界面已经拿到缓存内容）。
+  /// retries 直接给到上限，后台任务不做自动重试
+  static Future<void> _refreshCache({
+    required int mid,
+    String? offset,
+  }) async {
+    try {
+      await memberDynamic(mid: mid, offset: offset, retries: 2);
+    } catch (_) {}
   }
 
   static Future<LoadingState<DynamicsDataModel>> dynSearch({
@@ -508,6 +633,10 @@ abstract final class MemberHttp {
 
   // 查询分组
   static Future<LoadingState<List<MemberTagItemModel>>> followUpTags() async {
+    if (LocalFollow.enabled) {
+      // 本地关注没有分组，返回空列表即可（页面会补一个「全部关注」页签）
+      return const Success(<MemberTagItemModel>[]);
+    }
     final res = await Request().get(Api.followUpTag);
     if (res.data['code'] == 0) {
       return Success(

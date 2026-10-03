@@ -833,6 +833,8 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
                             context: context,
                             mid: item.mid,
                             isFollow: false,
+                            name: item.name,
+                            face: item.face,
                             afterMod: (val) =>
                                 introController.staffRelations['${item.mid}'] =
                                     true,

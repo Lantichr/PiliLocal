@@ -250,6 +250,18 @@ abstract final class LocalCacheKey {
       mixinKey = 'mixinKey',
       timeStamp = 'timeStamp',
       buvid = 'buvid';
+
+  /// 本地「最后观看的分P」，完整 key 为 `lastCid:<bvid>`
+  /// 见 `lib/utils/local_watch_progress.dart`
+  static const String lastCidPrefix = 'lastCid:';
+
+  /// 本地黑名单的 `mid -> 昵称/头像/拉黑时间`
+  /// 见 `lib/utils/local_black.dart`
+  static const String blackMidsInfo = 'blackMidsInfo';
+
+  /// 本地「不感兴趣」的稿件列表
+  /// 见 `lib/utils/local_dislike.dart`
+  static const String dislikedItems = 'dislikedItems';
 }
 
 abstract final class VideoBoxKey {

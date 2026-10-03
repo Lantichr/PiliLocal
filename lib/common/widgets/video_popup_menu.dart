@@ -9,6 +9,9 @@ import 'package:PiliPlus/pages/search/widgets/search_text.dart';
 import 'package:PiliPlus/pages/video/ai_conclusion/view.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/local_black.dart';
+import 'package:PiliPlus/utils/local_dislike.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -100,6 +103,11 @@ class VideoPopupMenu extends StatelessWidget {
                     '不感兴趣',
                     const Icon(MdiIcons.thumbDownOutline, size: 16),
                     () {
+                      // 未登录时改为「本地隐藏」，不依赖 APP access_key
+                      if (LocalDislike.enabled) {
+                        _showLocalDislikeDialog(context, videoItem);
+                        return;
+                      }
                       final rcmd = Accounts.get(.recommend);
                       if (rcmd.accessKey == null || rcmd.accessKey == "") {
                         SmartDialog.showToast(
@@ -290,6 +298,9 @@ class VideoPopupMenu extends StatelessWidget {
                                   mid: videoItem.owner.mid!,
                                   act: 5,
                                   reSrc: 11,
+                                  // 未登录时写进本地黑名单，带上昵称供管理页展示
+                                  // （头像由管理页用公开名片接口补齐）
+                                  uname: videoItem.owner.name,
                                 );
                                 if (res.isSuccess) {
                                   onRemove?.call();
@@ -327,6 +338,88 @@ class VideoPopupMenu extends StatelessWidget {
                 ),
               )
               .toList(),
+    );
+  }
+
+  /// 取稿件的 aid：多数列表项是 [BaseVideoItemModel]（有 aid），
+  /// 少数只有 bvid（如空间投稿卡片），则换算一次
+  int? _aidOf(BaseSimpleVideoItemModel item) {
+    if (item is BaseVideoItemModel) {
+      final aid = item.aid;
+      if (aid != null && aid > 0) return aid;
+    }
+    final bvid = item.bvid;
+    if (bvid == null || bvid.isEmpty) return null;
+    try {
+      return IdUtils.bv2av(bvid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 未登录时的「不感兴趣」：把稿件加进本地隐藏列表，或顺手拉黑 UP 主。
+  /// 两者都只作用于本机（服务端反馈需要 APP access_key）。
+  void _showLocalDislikeDialog(
+    BuildContext context,
+    BaseSimpleVideoItemModel videoItem,
+  ) {
+    final aid = _aidOf(videoItem);
+    if (aid == null) {
+      SmartDialog.showToast('无法识别该稿件');
+      return;
+    }
+    final mid = videoItem.owner.mid;
+    final disliked = LocalDislike.containsAid(aid);
+    void close() => Get.back();
+    showDialog(
+      context: context,
+      builder: (context) => SimpleDialog(
+        contentPadding: const .fromLTRB(24, 16, 24, 24),
+        children: [
+          Text(disliked ? '该视频已在本地屏蔽' : '不想看'),
+          const SizedBox(height: 10),
+          if (disliked)
+            FilledButton.tonal(
+              onPressed: () {
+                LocalDislike.remove(aid);
+                close();
+                SmartDialog.showToast('已恢复显示');
+              },
+              child: const Text('撤销屏蔽'),
+            )
+          else ...[
+            FilledButton.tonal(
+              onPressed: () {
+                LocalDislike.add(aid: aid, title: videoItem.title);
+                close();
+                SmartDialog.showToast('已在本机隐藏该视频');
+                onRemove?.call();
+              },
+              child: const Text('不想看这个视频'),
+            ),
+            if (mid != null && mid > 0) ...[
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () {
+                  LocalBlack.block(mid, uname: videoItem.owner.name);
+                  close();
+                  SmartDialog.showToast('已在本机拉黑该 UP 主');
+                  onRemove?.call();
+                },
+                child: Text('不想看这个 UP 主（拉黑 ${videoItem.owner.name}）'),
+              ),
+            ],
+          ],
+          const SizedBox(height: 6),
+          Text(
+            '仅在本机生效：不会改变 B 站推荐算法，其它客户端仍可见',
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

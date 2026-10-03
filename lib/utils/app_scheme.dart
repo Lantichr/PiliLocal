@@ -1,6 +1,7 @@
 // ignore_for_file: constant_identifier_names
 
 import 'dart:async' show StreamSubscription;
+import 'dart:io' show Platform;
 
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
@@ -38,8 +39,47 @@ abstract final class PiliScheme {
   static final uriDigitRegExp = RegExp(r'/(\d+)');
   static final _prefixRegex = RegExp(r'^\S+://');
 
+  /// 排查外部唤起问题用的探针：为 true 时把每个收到的链接及其路由结果写到窗口
+  /// 标题上（形如 `PiliSchemeProbe|ok|1|bilibili://video/BV1xx`），这样用程序读取
+  /// 窗口标题就能确认「App 收到了什么、认不认这个路径」，不用靠气泡提示去猜。
+  ///
+  /// 打开方式：`flutter run --dart-define=PILI_SCHEME_PROBE=true`。
+  ///
+  /// 注意 `bilibili://` 分支是**按 host 白名单**分发的，`bilibili://www.bilibili.com/…`
+  /// 这种「只换 scheme」的形式会落到 default 弹「未知路径」，用 [hasRouteFor] 可以先判断。
+  static const bool probe = bool.fromEnvironment('PILI_SCHEME_PROBE');
+  static int _probeSeq = 0;
+
+  /// 判断某个 host 是否可能被 [routePush] 处理，供探针与回归测试使用。
+  static bool hasRouteFor(Uri uri) {
+    if (uri.scheme == 'http' || uri.scheme == 'https') {
+      final host = uri.host;
+      return host.contains(bilibili) || host.contains(b23_tv);
+    }
+    if (uri.scheme != 'bilibili') return false;
+    return const {
+      'root', 'pgc', 'space', 'video', 'live', 'bangumi', 'opus', 'search',
+      'article', 'comment', 'following', 'album', 'medialist', 'browser',
+      'cheese', 'history', 'main', 'livearea', 'rank', 'login', 'music',
+      'download', 'm.bilibili.com',
+    }.contains(uri.host);
+  }
+
+  static void _probeResult(Uri uri, bool ok) {
+    if (!probe) return;
+    _probeSeq++;
+    // `routed` 是路由表里的静态判断，`ok` 是这次实际的处理结果。两者不一致通常
+    // 说明某个分支提前 return 了，是排查「地址合法但页面没打开」的线索。
+    final routed = hasRouteFor(uri) ? 'routed' : 'unrouted';
+    final title = 'PiliSchemeProbe|${ok ? 'ok' : 'unknown'}|$routed|$_probeSeq|$uri';
+    windowManager.setTitle(title);
+    debugPrint('[PiliSchemeProbe] $title');
+  }
+
   static void init() {
-    // Register our protocol only on Windows platform
+    // 桌面端目前不会注册协议：registerProtocolHandler 只在 Android/Linux 的
+    // 安装包里声明过（见 android/app/src/main/AndroidManifest.xml 与
+    // assets/linux/com.example.piliplus.desktop），Windows/macOS 需要外部注册。
     // registerProtocolHandler('bilibili');
     appLinks = AppLinks();
 
@@ -51,6 +91,10 @@ abstract final class PiliScheme {
 
   static Future<bool> _desktopRoutePush(Uri uri) async {
     await windowManager.show();
+    if (Platform.isWindows) {
+      // 显示后恢复不透明度：隐藏到托盘时设过 0.0，漏掉会让窗口只剩边框、内容全透明
+      await windowManager.setOpacity(1.0);
+    }
     await windowManager.focus();
     return routePush(uri);
   }
@@ -104,6 +148,26 @@ abstract final class PiliScheme {
     int? oid,
   }) async {
     // if (kDebugMode) debugPrint('onAppLink: $uri');
+    final result = await _routePush(
+      uri,
+      selfHandle: selfHandle,
+      off: off,
+      parameters: parameters,
+      businessId: businessId,
+      oid: oid,
+    );
+    _probeResult(uri, result);
+    return result;
+  }
+
+  static Future<bool> _routePush(
+    Uri uri, {
+    bool selfHandle = false,
+    bool off = false,
+    Map? parameters,
+    int? businessId,
+    int? oid,
+  }) async {
 
     final String scheme = uri.scheme;
     final String host = uri.host;

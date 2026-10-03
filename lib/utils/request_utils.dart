@@ -27,6 +27,7 @@ import 'package:PiliPlus/pages/fav_detail/controller.dart'
 import 'package:PiliPlus/pages/group_panel/view.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/extension/context_ext.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
@@ -137,11 +138,44 @@ abstract final class RequestUtils {
     required bool isFollow,
     required ValueChanged<int>? afterMod,
     RelationData? followStatus,
+    String? name,
+    String? face,
   }) async {
     if (mid == null) {
       return;
     }
     feedBack();
+    if (LocalFollow.enabled) {
+      // 未登录时关注只作用于本地；特别关注/分组需要登录，这里只做关注与取关
+      if (!isFollow) {
+        final res = await VideoHttp.relationMod(
+          mid: mid,
+          act: 1,
+          reSrc: 11,
+          uname: name,
+          face: face,
+        );
+        if (res.isSuccess) {
+          SmartDialog.showToast('已关注（仅本机）');
+          afterMod?.call(LocalFollow.attrFollowing);
+        } else {
+          res.toast();
+        }
+      } else {
+        final res = await VideoHttp.relationMod(
+          mid: mid,
+          act: 2,
+          reSrc: 11,
+        );
+        if (res.isSuccess) {
+          SmartDialog.showToast('已取消关注（仅本机）');
+          afterMod?.call(LocalFollow.attrNone);
+        } else {
+          res.toast();
+        }
+      }
+      return;
+    }
     if (!isFollow) {
       final res = await VideoHttp.relationMod(
         mid: mid,

@@ -12,6 +12,7 @@ import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -50,11 +51,8 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     (
       icon: CustomIcons.history,
       title: '观看记录',
-      onTap: () {
-        if (isLogin) {
-          Get.toNamed('/history');
-        }
-      },
+      // 未登录时使用本地观看记录
+      onTap: () => Get.toNamed('/history'),
     ),
     (
       icon: CustomIcons.subscriptions_outlined,
@@ -68,23 +66,40 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     (
       icon: CustomIcons.watch_later_outlined,
       title: '稍后再看',
-      onTap: () {
-        if (isLogin) {
-          Get.toNamed('/later');
-        }
-      },
+      // 未登录时使用本地稍后再看
+      onTap: () => Get.toNamed('/later'),
     ),
   ];
 
   @override
   void onInit() {
     super.onInit();
+    if (!accountService.isLogin.value) {
+      // 未登录：关注数来自本地
+      if (LocalFollow.enabled) {
+        _syncLocalStat();
+        // 在别处关注/取关后，我的页面的关注数要跟着变
+        LocalFollow.revision.addListener(_syncLocalStat);
+      }
+      return;
+    }
     UserInfoData? userInfoCache = Pref.userInfoCache;
     if (userInfoCache != null) {
       userInfo.value = userInfoCache;
       queryData();
       queryUserInfo();
     }
+  }
+
+  @override
+  void onClose() {
+    LocalFollow.revision.removeListener(_syncLocalStat);
+    super.onClose();
+  }
+
+  /// 未登录时用本地关注数（关注列表存在本机）
+  void _syncLocalStat() {
+    userStat.value = UserStat(following: LocalFollow.count);
   }
 
   bool get isLogin {
@@ -270,9 +285,15 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
   }
 
   void push(String name) {
-    late final mid = userInfo.value.mid;
+    final mid = userInfo.value.mid;
     if (isLogin && mid != null) {
       Get.toNamed('/$name?mid=$mid');
+    } else if (name == 'follow' && LocalFollow.enabled) {
+      // 未登录时看本地关注列表（FollowController 会用 Accounts.main.mid 判定 isOwner）
+      Get.toNamed('/follow');
+    } else if (!isLogin) {
+      // 动态/粉丝等仍需要登录，避免点了完全没反应
+      SmartDialog.showToast('账号未登录');
     }
   }
 
@@ -287,6 +308,11 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
   @override
   Future<void> onRefresh({bool isManual = true}) {
     if (!accountService.isLogin.value) {
+      // 未登录：只刷新本地关注数
+      if (LocalFollow.enabled) {
+        _syncLocalStat();
+        return Future.sync(scrollController.jumpToTop);
+      }
       return Future.syncValue(null);
     }
     queryUserInfo();
@@ -305,6 +331,7 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
       userInfo.value = UserInfoData();
       userStat.value = const UserStat();
       loadingState.value = LoadingState.loading();
+      if (LocalFollow.enabled) _syncLocalStat();
     }
   }
 }

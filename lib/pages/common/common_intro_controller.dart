@@ -14,6 +14,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart'
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/local_fav.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -204,7 +205,8 @@ mixin FavMixin on TripleMixin {
 
   // 收藏
   void showFavBottomSheet(BuildContext context, {bool isLongPress = false}) {
-    if (!Accounts.main.isLogin) {
+    // 未登录时收藏到本地收藏夹
+    if (!Accounts.main.isLogin && !LocalFav.enabled) {
       SmartDialog.showToast('账号未登录');
       return;
     }

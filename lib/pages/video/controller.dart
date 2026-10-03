@@ -59,6 +59,8 @@ import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
+import 'package:PiliPlus/utils/local_watch_list.dart';
+import 'package:PiliPlus/utils/local_watch_progress.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -323,12 +325,72 @@ class VideoDetailController extends GetxController
 
   final isLoginVideo = Accounts.get(AccountType.video).isLogin;
 
-  late final watchProgress = GStorage.watchProgress;
+  /// 保存本地播放进度（在线与离线通用，不依赖账号）
   void cacheLocalProgress() {
+    final total = plPlayerController.durationInMilliseconds;
     if (plPlayerController.playerStatus.isCompleted) {
-      watchProgress.put(cid.value.toString(), entry.totalTimeMilli);
+      LocalWatchProgress.markCompleted(cid.value, total);
     } else if (playedTime case final playedTime?) {
-      watchProgress.put(cid.value.toString(), playedTime.inMilliseconds);
+      LocalWatchProgress.put(cid.value, playedTime.inMilliseconds);
+    }
+    saveLocalHistory();
+  }
+
+  /// 写入/更新本地观看记录（仅未登录时；登录后由服务端记录）
+  void saveLocalHistory() {
+    if (!LocalWatchList.enabled) return;
+    try {
+      final int kid = isUgc ? aid : (epId ?? aid);
+      if (kid <= 0) return;
+
+      final VideoDetailData detail;
+      final int? partIndex;
+      if (isUgc) {
+        detail = Get.find<UgcIntroController>(tag: heroTag).videoDetail.value;
+        final index = detail.pages?.indexWhere((e) => e.cid == cid.value) ?? -1;
+        partIndex = index >= 0 ? index + 1 : null;
+      } else {
+        detail = Get.find<PgcIntroController>(tag: heroTag).videoDetail.value;
+        partIndex = null;
+      }
+
+      final title = detail.title;
+      if (title == null || title.isEmpty) return;
+
+      // 详情可能先于取流返回，此时 late data 还没初始化
+      int? duration;
+      try {
+        duration = data.timeLength;
+      } catch (_) {}
+      duration ??= switch (detail.duration) {
+        final d? when d > 0 => d * 1000,
+        _ => null,
+      };
+
+      final progress = LocalWatchList.progressFromMilliseconds(
+        GStorage.watchProgress.get(cid.value.toString()) ?? 0,
+        duration,
+      );
+
+      LocalWatchList.putHistory(
+        business: isUgc ? 'archive' : 'pgc',
+        kid: kid,
+        oid: kid,
+        epid: isUgc ? null : epId,
+        bvid: bvid,
+        cid: cid.value,
+        page: partIndex,
+        title: title,
+        cover: cover.value.isEmpty ? detail.pic : cover.value,
+        videos: detail.videos ?? 1,
+        authorName: detail.owner?.name,
+        authorMid: detail.owner?.mid,
+        duration: duration == null ? null : duration ~/ 1000,
+        progress: progress,
+      );
+      LocalWatchList.updateLaterProgress(aid, progress);
+    } catch (e) {
+      if (kDebugMode) debugPrint('saveLocalHistory: $e');
     }
   }
 
@@ -340,15 +402,12 @@ class VideoDetailController extends GetxController
       width: entry.ep?.width ?? entry.pageData?.width ?? 1,
       height: entry.ep?.height ?? entry.pageData?.height ?? 1,
     );
-    if (watchProgress.get(cid.value.toString()) case final int progress?) {
-      if (progress >= entry.totalTimeMilli - 400) {
-        defaultST = Duration.zero;
-      } else {
-        defaultST = Duration(milliseconds: progress);
-      }
-    } else {
-      defaultST = Duration.zero;
-    }
+    defaultST = Duration(
+      milliseconds: LocalWatchProgress.get(
+        cid.value,
+        total: entry.totalTimeMilli,
+      ),
+    );
     data = PlayUrlModel(timeLength: entry.totalTimeMilli);
     _setVideoHeight();
   }
@@ -870,10 +929,26 @@ class VideoDetailController extends GetxController
         final progress = args.remove('progress');
         if (progress != null) {
           defaultST = Duration(milliseconds: progress);
-        } else {
+        } else if (data.lastPlayTime > 0) {
           defaultST = Duration(milliseconds: data.lastPlayTime);
+        } else {
+          // 服务端没有记录时（例如未登录）用本地进度续播
+          defaultST = Duration(
+            milliseconds: LocalWatchProgress.get(
+              cid.value,
+              total: data.timeLength,
+            ),
+          );
         }
       }
+
+      if (isUgc) {
+        // 记录「最后观看的分P」，未登录时替代服务端 last_play_cid
+        LocalWatchProgress.putLastCid(bvid, cid.value);
+      }
+
+      // 未登录时把这次观看写进本地观看记录
+      saveLocalHistory();
 
       if (!isUgc && !fromReset && plPlayerController.enablePgcSkip) {
         if (data.clipInfoList case final clipInfoList?) {
@@ -1132,7 +1207,11 @@ class VideoDetailController extends GetxController
 
       if (isUgc && continuePlayingPart) {
         continuePlayingPart = false;
-        final lastCid = response.lastPlayCid;
+        // 服务端没有记录时（例如未登录）回退到本地记录的最后分P
+        final serverLastCid = response.lastPlayCid;
+        final lastCid = (serverLastCid != null && serverLastCid != 0)
+            ? serverLastCid
+            : LocalWatchProgress.getLastCid(bvid);
         if (lastCid != null && lastCid != 0 && lastCid != cid.value) {
           try {
             final pages = introCtr.videoDetail.value.pages;
@@ -1247,9 +1326,8 @@ class VideoDetailController extends GetxController
   @override
   void onClose() {
     cid.close();
-    if (isFileSource) {
-      cacheLocalProgress();
-    }
+    // 在线与离线都记录本地进度，未登录也能续播；此时 cid 仍是当前分P
+    cacheLocalProgress();
     introScrollCtr?.dispose();
     introScrollCtr = null;
     tabCtr.dispose();
@@ -1263,9 +1341,8 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
-    if (isFileSource) {
-      cacheLocalProgress();
-    }
+    // 此时 cid/playedTime 仍是上一个分P，先落盘再重置
+    cacheLocalProgress();
 
     playedTime = null;
     defaultST = null;

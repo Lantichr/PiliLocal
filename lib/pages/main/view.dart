@@ -201,8 +201,10 @@ class _MainAppState extends PopScopeState<MainApp>
   }
 
   @override
-  void onWindowRestore() {
+  Future<void>? onWindowRestore() {
     _onShowWindow();
+    // 从最小化/托盘恢复时同样兜底恢复不透明度
+    return _setOpacity(1.0);
   }
 
   void _onHideWindow() {
@@ -223,7 +225,9 @@ class _MainAppState extends PopScopeState<MainApp>
     }
   }
 
-  double? _opacity;
+  /// 新窗口本身就是不透明的；初值取 1.0 可以避免首次获得焦点时无谓地给窗口
+  /// 加上 WS_EX_LAYERED（分层窗口对 D3D 呈现并不友好）
+  double? _opacity = 1.0;
 
   Future<void>? _setOpacity(double opacity) {
     if (Platform.isWindows && _opacity != opacity) {
@@ -244,8 +248,13 @@ class _MainAppState extends PopScopeState<MainApp>
     await windowManager.hide();
   }
 
-  Future<void> _show() {
-    return windowManager.show();
+  /// 显示窗口后必须显式恢复不透明度：[_setOpacity] 用的是 WS_EX_LAYERED 的
+  /// 整体 alpha，而它只作用于客户区，非客户区仍由系统绘制。一旦 [_hide] 设下的
+  /// 0.0 没被恢复（`show()` 并不保证触发 [onWindowFocus]），窗口就会停留在
+  /// 「只剩一个边框、内容全透明」的状态。
+  Future<void> _show() async {
+    await windowManager.show();
+    await _setOpacity(1.0);
   }
 
   @override

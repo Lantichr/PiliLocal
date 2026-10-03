@@ -26,6 +26,7 @@ import 'package:PiliPlus/pages/video/member/controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -359,7 +360,8 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                 if (widget.mid == account.mid) {
                   Get.toNamed('/editProfile');
                 } else {
-                  if (!account.isLogin) {
+                  // 未登录时关注到本地
+                  if (!account.isLogin && !LocalFollow.enabled) {
                     SmartDialog.showToast('账号未登录');
                     return;
                   }
@@ -367,6 +369,8 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                     context: context,
                     mid: widget.mid,
                     isFollow: memberInfoModel.isFollowed ?? false,
+                    name: memberInfoModel.name,
+                    face: memberInfoModel.face,
                     afterMod: (attribute) {
                       _controller
                         ..userState.value.data.isFollowed = attribute != 0

@@ -10,6 +10,7 @@ import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:get/get.dart';
@@ -53,7 +54,16 @@ class DynamicsController
       length: DynamicsTabType.values.length,
       initialIndex: Pref.defaultDynamicTypeIndex,
     );
+    // 未登录时头像条就是本地关注列表：在别处新关注了 UP，回到动态页要能立刻看到
+    if (LocalFollow.enabled) {
+      LocalFollow.revision.addListener(_onLocalFollowChanged);
+    }
     queryData();
+  }
+
+  void _onLocalFollowChanged() {
+    if (isClosed) return;
+    singleRefresh();
   }
 
   void _jumpToTab(int mid) {
@@ -73,6 +83,7 @@ class DynamicsController
     if (mid != -1) {
       hostMid = mid;
       try {
+        // onReload 会重置游标但保留缓存：切换 UP 时优先用缓存立刻出内容
         Get.find<DynamicsTabController>(
           tag: DynamicsTabType.up.name,
         ).onReload();
@@ -133,6 +144,7 @@ class DynamicsController
 
   @override
   void onClose() {
+    LocalFollow.revision.removeListener(_onLocalFollowChanged);
     tabController.dispose();
     super.onClose();
   }
@@ -141,7 +153,12 @@ class DynamicsController
   void onChangeAccount(bool isLogin) => onReload();
 
   @override
-  Future<LoadingState<FollowUpModel>> customGetData() {
+  Future<LoadingState<FollowUpModel>> customGetData() async {
+    if (LocalFollow.enabled) {
+      // 未登录：头像条直接用本地关注列表（没有"有更新/直播中"这些服务端标记）
+      await LocalFollow.backfillInfo();
+      return Success(FollowUpModel.fromUpList(LocalFollow.upListJson()));
+    }
     if (_offset == null) {
       return DynamicsHttp.followUp();
     }

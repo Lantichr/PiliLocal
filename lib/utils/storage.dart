@@ -22,6 +22,10 @@ abstract final class GStorage {
   static late final Box<dynamic> setting;
   static late final Box<dynamic> video;
   static late final Box<int> watchProgress;
+  static late final Box<String> localWatchList;
+  static late final Box<String> localFav;
+  static late final Box<String> localFollow;
+  static late final Box<String> dynCache;
   static late final Box<Uint8List>? reply;
 
   static Future<void> init() async {
@@ -54,6 +58,16 @@ abstract final class GStorage {
       ).then((res) => historyWord = res),
       // 视频设置
       Hive.openBox('video').then((res) => video = res),
+      // 本地观看记录 / 稍后再看（未登录时使用）
+      Hive.openBox<String>(
+        'localWatchList',
+      ).then((res) => localWatchList = res),
+      // 本地收藏夹（未登录时使用）
+      Hive.openBox<String>('localFav').then((res) => localFav = res),
+      // 本地关注（未登录时使用）
+      Hive.openBox<String>('localFollow').then((res) => localFollow = res),
+      // 空间动态缓存（未登录时使用，服务端抽风时兜底）
+      Hive.openBox<String>('dynCache').then((res) => dynCache = res),
       Accounts.init(),
       Hive.openBox<int>(
         'watchProgress',
@@ -117,6 +131,10 @@ abstract final class GStorage {
       video.compact(),
       Accounts.account.compact(),
       watchProgress.compact(),
+      localWatchList.compact(),
+      localFav.compact(),
+      localFollow.compact(),
+      dynCache.compact(),
       ?reply?.compact(),
     ]);
   }
@@ -130,6 +148,10 @@ abstract final class GStorage {
       video.close(),
       Accounts.account.close(),
       watchProgress.close(),
+      localWatchList.close(),
+      localFav.close(),
+      localFollow.close(),
+      dynCache.close(),
       ?reply?.close(),
     ]);
   }
@@ -143,6 +165,10 @@ abstract final class GStorage {
       video.clear(),
       Accounts.clear(),
       watchProgress.clear(),
+      localWatchList.clear(),
+      localFav.clear(),
+      localFollow.clear(),
+      dynCache.clear(),
       ?reply?.clear(),
     ]);
   }

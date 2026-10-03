@@ -60,6 +60,10 @@ class _FavSortPageState extends State<FavSortPage> with ReorderMixin {
               FavHttp.sortFav(
                 mediaId: _favDetailController.mediaId,
                 sort: sort.join(','),
+                // 本地收藏直接用最终顺序，不解析服务端排序指令
+                order: sortList
+                    .map((item) => '${item.id}:${item.type}')
+                    .toList(),
               ).then((res) {
                 if (res.isSuccess) {
                   SmartDialog.showToast('排序完成');

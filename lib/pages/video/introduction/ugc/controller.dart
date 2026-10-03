@@ -36,6 +36,7 @@ import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
@@ -126,10 +127,11 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
           } catch (_) {}
         }
       } catch (_) {}
+      // 详情就绪后写入本地观看记录（未登录时使用，标题/UP/封面此时才有）
+      videoDetailCtr.saveLocalHistory();
       final pages = videoDetail.value.pages;
       if (pages != null && pages.isNotEmpty && cid.value == 0) {
-        cid.value = pages.first.cid!;
-      }
+        cid.value = pages.first.cid!;      }
       queryUserStat(response.staff);
     } else {
       res.toast();
@@ -414,7 +416,8 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
 
   // 关注/取关up
   Future<void> actionRelationMod(BuildContext context) async {
-    if (!isLogin) {
+    // 未登录时关注到本地
+    if (!isLogin && !LocalFollow.enabled) {
       SmartDialog.showToast('账号未登录');
       return;
     }
@@ -445,6 +448,8 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         mid: mid,
         isFollow: attr != 0,
         followStatus: followStatus.value,
+        name: videoDetail.owner?.name,
+        face: videoDetail.owner?.face,
         afterMod: (attribute) {
           followStatus
             ..value.attribute = attribute

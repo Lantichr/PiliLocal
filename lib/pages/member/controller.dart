@@ -15,6 +15,8 @@ import 'package:PiliPlus/models_new/space/space/tab2.dart';
 import 'package:PiliPlus/pages/common/common_data_controller.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
+import 'package:PiliPlus/utils/local_black.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/share_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -105,6 +107,16 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
                   : card?.relation?.status ?? 2
             : data.relation ?? 0;
     }
+    if (LocalFollow.enabled) {
+      // 未登录时关注/拉黑状态都来自本地
+      if (LocalBlack.mids.contains(mid)) {
+        relation.value = 128;
+      } else {
+        relation.value = LocalFollow.isFollowed(mid)
+            ? LocalFollow.attrFollowing
+            : LocalFollow.attrNone;
+      }
+    }
     tab2 = data.tab2;
     live = data.live;
     silence = card?.silence;
@@ -190,7 +202,8 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
   );
 
   void blockUser(BuildContext context) {
-    if (!account.isLogin) {
+    // 未登录时拉黑到本地黑名单
+    if (!account.isLogin && !LocalBlack.enabled) {
       SmartDialog.showToast('账号未登录');
       return;
     }
@@ -229,6 +242,8 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
       mid: mid,
       act: isBlocked ? 6 : 5,
       reSrc: 11,
+      uname: username,
+      face: userAvatar,
     );
     if (res.isSuccess) {
       relation.value = isBlocked ? 0 : 128;
@@ -241,7 +256,8 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
     } else if (relation.value == 128) {
       _onBlock();
     } else {
-      if (!account.isLogin) {
+      // 未登录时关注到本地
+      if (!account.isLogin && !LocalFollow.enabled) {
         SmartDialog.showToast('账号未登录');
         return;
       }
@@ -249,6 +265,8 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
         context: context,
         mid: mid,
         isFollow: isFollow,
+        name: username,
+        face: userAvatar,
         afterMod: (attribute) => relation.value = attribute,
       );
     }

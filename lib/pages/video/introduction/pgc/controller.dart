@@ -464,6 +464,8 @@ class PgcIntroController extends CommonIntroController {
       heroTag,
       artist: pgcItem.title,
     );
+    // 详情就绪后写入本地观看记录（未登录时使用）
+    videoDetailCtr.saveLocalHistory();
   }
 
   Future<void> onFavPugv(bool isFav) async {

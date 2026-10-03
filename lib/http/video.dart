@@ -33,6 +33,10 @@ import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/local_black.dart';
+import 'package:PiliPlus/utils/local_dislike.dart';
+import 'package:PiliPlus/utils/local_fav.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -74,6 +78,10 @@ abstract final class VideoHttp {
             (i['owner'] != null &&
                 !GlobalData().blackMids.contains(i['owner']['mid']))) {
           RcmdVideoItemModel videoItem = RcmdVideoItemModel.fromJson(i);
+          // 本地「不感兴趣」的稿件直接跳过
+          if (LocalDislike.containsAid(videoItem.aid)) {
+            continue;
+          }
           if (!RecommendFilter.filter(videoItem)) {
             list.add(videoItem);
           }
@@ -153,6 +161,10 @@ abstract final class VideoHttp {
             continue;
           }
           RcmdVideoItemAppModel videoItem = RcmdVideoItemAppModel.fromJson(i);
+          // 本地「不感兴趣」的稿件直接跳过
+          if (LocalDislike.containsAid(videoItem.aid)) {
+            continue;
+          }
           if (!RecommendFilter.filter(videoItem)) {
             list.add(videoItem);
           }
@@ -177,6 +189,7 @@ abstract final class VideoHttp {
       List<HotVideoItemModel> list = <HotVideoItemModel>[];
       for (final i in res.data['data']['list']) {
         if (!GlobalData().blackMids.contains(i['owner']['mid']) &&
+            !LocalDislike.containsAid(i['aid']) &&
             !RecommendFilter.filterTitle(i['title']) &&
             !RecommendFilter.filterLikeRatio(
               i['stat']['like'],
@@ -302,6 +315,23 @@ abstract final class VideoHttp {
   static Future<LoadingState<VideoRelation>> videoRelation({
     required String bvid,
   }) async {
+    if (LocalFollow.enabled) {
+      // 未登录时点赞/投币不可用，只反映本地收藏状态。
+      // UP 的关注状态走 memberInfo / userRelation（它们才拿得到 mid）
+      return Success(
+        VideoRelation(
+          attention: false,
+          favorite: LocalFav.containsVideo(
+            IdUtils.bv2av(bvid),
+            LocalFav.videoType,
+          ),
+          seasonFav: false,
+          like: false,
+          dislike: false,
+          coin: 0,
+        ),
+      );
+    }
     final res = await Request().get(
       Api.videoRelation,
       queryParameters: {'aid': IdUtils.bv2av(bvid), 'bvid': bvid},
@@ -477,6 +507,11 @@ abstract final class VideoHttp {
     int? reasonId,
     int? feedbackId,
   }) async {
+    if (LocalDislike.enabled) {
+      // 未登录时改为本地隐藏（服务端反馈需要 APP access_key）
+      LocalDislike.add(aid: id);
+      return const Success(null);
+    }
     if (Accounts.get(AccountType.recommend).accessKey.isNullOrEmpty) {
       return const Error('请退出账号后重新登录');
     }
@@ -506,6 +541,10 @@ abstract final class VideoHttp {
     int? reasonId,
     int? feedbackId,
   }) async {
+    if (LocalDislike.enabled) {
+      LocalDislike.remove(id);
+      return const Success(null);
+    }
     if (Accounts.get(AccountType.recommend).accessKey.isNullOrEmpty) {
       return const Error('请退出账号后重新登录');
     }
@@ -610,7 +649,29 @@ abstract final class VideoHttp {
     required int mid,
     required int act,
     required int reSrc,
+    String? uname,
+    String? face,
   }) async {
+    if (LocalFollow.enabled) {
+      // 未登录时关注/拉黑只作用于本地
+      switch (act) {
+        case 1:
+          LocalFollow.follow(mid, name: uname, face: face);
+          return const Success(null);
+        case 2:
+          LocalFollow.unfollow(mid);
+          return const Success(null);
+        case 5:
+          LocalBlack.block(mid, uname: uname, face: face);
+          return const Success(null);
+        case 6:
+          LocalBlack.unblock(mid);
+          return const Success(null);
+        default:
+          // 移除粉丝、设置分组等仍需要登录
+          return const Error('账号未登录');
+      }
+    }
     final res = await Request().post(
       Api.relationMod,
       queryParameters: {
@@ -853,6 +914,7 @@ abstract final class VideoHttp {
 
   static bool _canAddRank(Map i) {
     if (!GlobalData().blackMids.contains(i['owner']['mid']) &&
+        !LocalDislike.containsAid(i['aid']) &&
         !RecommendFilter.filterTitle(i['title']) &&
         !RecommendFilter.filterLikeRatio(
           i['stat']['like'],

@@ -4,6 +4,8 @@ import 'package:PiliPlus/http/member.dart';
 import 'package:PiliPlus/http/msg.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
 import 'package:PiliPlus/pages/common/common_list_controller.dart';
+import 'package:PiliPlus/utils/local_dyn_cache.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 
 class MemberDynamicsController
@@ -21,6 +23,8 @@ class MemberDynamicsController
   @override
   Future<void> onRefresh() {
     offset = '';
+    // 手动刷新要拿新内容，先清掉首屏缓存（未登录时）
+    if (LocalFollow.enabled) LocalDynCache.remove(mid, null);
     return super.onRefresh();
   }
 
@@ -30,6 +34,18 @@ class MemberDynamicsController
       return Future.syncValue(null);
     }
     return super.queryData(isRefresh);
+  }
+
+  @override
+  Future<void> onReload() {
+    // 未登录时空间动态偶发慢（内部会自动重试），点"重试"要真的重新请求：
+    // 否则会被上一次还在途的请求挡住，表现为"闪一下加载又回到没有数据"。
+    // 这里同样不清缓存（清缓存只在下拉刷新时做）
+    if (LocalFollow.enabled) {
+      isLoading = false;
+      offset = '';
+    }
+    return super.onReload();
   }
 
   @override
@@ -46,6 +62,8 @@ class MemberDynamicsController
       MemberHttp.memberDynamic(
         offset: offset,
         mid: mid,
+        // 未登录时首屏先用缓存立刻出内容，再后台刷新
+        preferCache: true,
       );
 
   Future<void> onRemove(dynamic dynamicId) async {

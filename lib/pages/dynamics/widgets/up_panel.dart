@@ -7,6 +7,7 @@ import 'package:PiliPlus/pages/live_follow/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:get/get.dart';
@@ -43,57 +44,59 @@ class _UpPanelState extends State<UpPanel> {
       physics: const AlwaysScrollableScrollPhysics(),
       controller: controller.scrollController,
       slivers: [
-        SliverToBoxAdapter(
-          child: InkWell(
-            onTap: () => setState(() {
-              controller.showLiveUp = !controller.showLiveUp;
-            }),
-            onLongPress: toFollowPage,
-            onSecondaryTap: PlatformUtils.isMobile ? null : toFollowPage,
-            child: Container(
-              alignment: .center,
-              height: isTop ? 76 : 60,
-              padding: isTop ? const .only(left: 12, right: 6) : null,
-              child: Text.rich(
-                textAlign: .center,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: theme.colorScheme.primary,
-                ),
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: 'Live(${upData.liveUsers?.count ?? 0})',
-                    ),
-                    if (!isTop) ...[
-                      const TextSpan(text: '\n'),
-                      WidgetSpan(
-                        alignment: .middle,
-                        child: Icon(
-                          controller.showLiveUp
-                              ? Icons.expand_less
-                              : Icons.expand_more,
-                          size: 12,
-                          color: theme.colorScheme.primary,
-                        ),
+        // 未登录时没有直播面板（Live 数据来自服务端）
+        if (!LocalFollow.enabled || liveList?.isNotEmpty == true)
+          SliverToBoxAdapter(
+            child: InkWell(
+              onTap: () => setState(() {
+                controller.showLiveUp = !controller.showLiveUp;
+              }),
+              onLongPress: toFollowPage,
+              onSecondaryTap: PlatformUtils.isMobile ? null : toFollowPage,
+              child: Container(
+                alignment: .center,
+                height: isTop ? 76 : 60,
+                padding: isTop ? const .only(left: 12, right: 6) : null,
+                child: Text.rich(
+                  textAlign: .center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: theme.colorScheme.primary,
+                  ),
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'Live(${upData.liveUsers?.count ?? 0})',
                       ),
-                    ] else
-                      WidgetSpan(
-                        alignment: .middle,
-                        child: Icon(
-                          controller.showLiveUp
-                              ? Icons.keyboard_arrow_right
-                              : Icons.keyboard_arrow_left,
-                          color: theme.colorScheme.primary,
-                          size: 14,
+                      if (!isTop) ...[
+                        const TextSpan(text: '\n'),
+                        WidgetSpan(
+                          alignment: .middle,
+                          child: Icon(
+                            controller.showLiveUp
+                                ? Icons.expand_less
+                                : Icons.expand_more,
+                            size: 12,
+                            color: theme.colorScheme.primary,
+                          ),
                         ),
-                      ),
-                  ],
+                      ] else
+                        WidgetSpan(
+                          alignment: .middle,
+                          child: Icon(
+                            controller.showLiveUp
+                                ? Icons.keyboard_arrow_right
+                                : Icons.keyboard_arrow_left,
+                            color: theme.colorScheme.primary,
+                            size: 14,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         if (controller.showLiveUp && liveList != null && liveList.isNotEmpty)
           SliverList.builder(
             itemCount: liveList.length,
@@ -104,18 +107,20 @@ class _UpPanelState extends State<UpPanel> {
         SliverToBoxAdapter(
           child: upItemBuild(theme, UpItem(face: '', uname: '全部动态', mid: -1)),
         ),
-        SliverToBoxAdapter(
-          child: Obx(
-            () => upItemBuild(
-              theme,
-              UpItem(
-                uname: '我',
-                face: controller.accountService.face.value,
-                mid: Accounts.main.mid,
+        // 未登录时没有"我"（没有自己的空间）
+        if (!LocalFollow.enabled)
+          SliverToBoxAdapter(
+            child: Obx(
+              () => upItemBuild(
+                theme,
+                UpItem(
+                  uname: '我',
+                  face: controller.accountService.face.value,
+                  mid: Accounts.main.mid,
+                ),
               ),
             ),
           ),
-        ),
         if (upList != null && upList.isNotEmpty)
           SliverList.builder(
             itemCount: upList.length,

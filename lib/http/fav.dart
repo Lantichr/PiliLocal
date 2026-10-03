@@ -2,6 +2,7 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/fav_order_type.dart';
 import 'package:PiliPlus/models_new/fav/fav_article/data.dart';
 import 'package:PiliPlus/models_new/fav/fav_detail/data.dart';
@@ -13,8 +14,11 @@ import 'package:PiliPlus/models_new/fav/fav_topic/data.dart';
 import 'package:PiliPlus/models_new/space/space_cheese/data.dart';
 import 'package:PiliPlus/models_new/space/space_fav/data.dart';
 import 'package:PiliPlus/models_new/sub/sub_detail/data.dart';
+import 'package:PiliPlus/models_new/video/video_detail/data.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/local_fav.dart';
 import 'package:dio/dio.dart';
 
 abstract final class FavHttp {
@@ -58,6 +62,21 @@ abstract final class FavHttp {
     FavOrderType order = FavOrderType.mtime,
     int type = 0,
   }) async {
+    if (LocalFav.enabled) {
+      if (LocalFav.folder(mediaId) == null) {
+        return const Error('收藏夹不存在');
+      }
+      return Success(
+        LocalFav.folderDetail(
+          mediaId: mediaId,
+          pn: pn,
+          ps: ps,
+          order: order,
+          type: type,
+          keyword: keyword,
+        ),
+      );
+    }
     final res = await Request().get(
       Api.favResourceList,
       queryParameters: {
@@ -400,6 +419,9 @@ abstract final class FavHttp {
     required int ps,
     required dynamic mid,
   }) async {
+    if (LocalFav.enabled) {
+      return Success(LocalFav.folderList(pn: pn, ps: ps));
+    }
     final res = await Request().get(
       Api.userFavFolder,
       queryParameters: {
@@ -418,6 +440,10 @@ abstract final class FavHttp {
   static Future<LoadingState<void>> sortFavFolder({
     required String sort,
   }) async {
+    if (LocalFav.enabled) {
+      LocalFav.sortFolders(sort);
+      return const Success(null);
+    }
     Map<String, dynamic> data = {
       'sort': sort,
       'csrf': Accounts.main.csrf,
@@ -440,7 +466,16 @@ abstract final class FavHttp {
   static Future<LoadingState<void>> sortFav({
     required Object mediaId,
     required String sort,
+    List<String>? order,
   }) async {
+    if (LocalFav.enabled) {
+      final id = int.tryParse(mediaId.toString());
+      // 本地直接用排序页算好的最终顺序，不必解析服务端的排序指令
+      if (id != null && order != null) {
+        LocalFav.sortItems(mediaId: id, order: order);
+      }
+      return const Success(null);
+    }
     Map<String, dynamic> data = {
       'media_id': mediaId,
       'sort': sort,
@@ -464,6 +499,10 @@ abstract final class FavHttp {
   static Future<LoadingState<void>> cleanFav({
     required Object mediaId,
   }) async {
+    if (LocalFav.enabled) {
+      // 本地不存在「已失效」的收藏项
+      return const Success(null);
+    }
     final res = await Request().post(
       Api.cleanFav,
       data: {
@@ -485,6 +524,10 @@ abstract final class FavHttp {
   static Future<LoadingState<void>> deleteFolder({
     required String mediaIds,
   }) async {
+    if (LocalFav.enabled) {
+      LocalFav.deleteFolders(mediaIds);
+      return const Success(null);
+    }
     final res = await Request().post(
       Api.deleteFolder,
       data: {
@@ -511,6 +554,29 @@ abstract final class FavHttp {
     required String cover,
     required String intro,
   }) async {
+    if (LocalFav.enabled) {
+      if (isAdd) {
+        return Success(
+          LocalFav.addFolder(
+            title: title,
+            privacy: privacy,
+            cover: cover,
+            intro: intro,
+          ),
+        );
+      }
+      final id = int.tryParse(mediaId.toString());
+      final info = id == null
+          ? null
+          : LocalFav.editFolder(
+              mediaId: id,
+              title: title,
+              privacy: privacy,
+              cover: cover,
+              intro: intro,
+            );
+      return info == null ? const Error('收藏夹不存在') : Success(info);
+    }
     final res = await Request().post(
       isAdd ? Api.addFolder : Api.editFolder,
       data: {
@@ -535,6 +601,11 @@ abstract final class FavHttp {
   static Future<LoadingState<FavFolderInfo>> favFolderInfo({
     required Object mediaId,
   }) async {
+    if (LocalFav.enabled) {
+      final id = int.tryParse(mediaId.toString());
+      final info = id == null ? null : LocalFav.folder(id);
+      return info == null ? const Error('收藏夹不存在') : Success(info);
+    }
     final res = await Request().get(
       Api.favFolderInfo,
       queryParameters: {
@@ -635,6 +706,39 @@ abstract final class FavHttp {
     String? addIds,
     String? delIds,
   }) async {
+    if (LocalFav.enabled) {
+      final items = _parseFavResources(resources);
+      final add = _parseFavFolderIds(addIds);
+      if (add.isNotEmpty) {
+        for (final (rid, type) in items) {
+          // 本地收藏需要完整信息，视频类型用公开接口补齐
+          final detail = type == LocalFav.videoType
+              ? await _localFavVideoDetail(rid)
+              : null;
+          LocalFav.addItem(
+            rid: rid,
+            type: type,
+            folderIds: add,
+            title: detail?.title ?? '',
+            cover: detail?.pic ?? '',
+            duration: detail?.duration,
+            pubdate: detail?.pubdate,
+            upperMid: detail?.owner?.mid,
+            upperName: detail?.owner?.name,
+            upperFace: detail?.owner?.face,
+            bvid: detail?.bvid,
+            cid: detail?.cid,
+            play: detail?.stat?.view,
+            danmaku: detail?.stat?.danmaku,
+          );
+        }
+      }
+      final del = _parseFavFolderIds(delIds);
+      if (del.isNotEmpty) {
+        LocalFav.removeItems(items: items, folderIds: del);
+      }
+      return const Success(null);
+    }
     final res = await Request().post(
       Api.favVideo,
       data: {
@@ -657,6 +761,14 @@ abstract final class FavHttp {
     required Object rid,
     required Object type,
   }) async {
+    if (LocalFav.enabled) {
+      final ridInt = int.tryParse(rid.toString());
+      final typeInt = int.tryParse(type.toString());
+      if (ridInt != null && typeInt != null) {
+        LocalFav.removeFromAll(rid: ridInt, type: typeInt);
+      }
+      return const Success(null);
+    }
     final res = await Request().post(
       Api.unfavAll,
       data: {
@@ -724,6 +836,16 @@ abstract final class FavHttp {
     dynamic rid,
     dynamic type,
   }) async {
+    if (LocalFav.enabled) {
+      final ridInt = int.tryParse(rid.toString());
+      final typeInt = int.tryParse(type.toString());
+      if (ridInt == null || typeInt == null) {
+        return Success(LocalFav.folderList(pn: 1, ps: 100));
+      }
+      return Success(
+        LocalFav.foldersWithFavState(rid: ridInt, type: typeInt),
+      );
+    }
     final res = await Request().get(
       Api.favFolder,
       queryParameters: {
@@ -737,5 +859,35 @@ abstract final class FavHttp {
     } else {
       return Error(res.data['message']);
     }
+  }
+
+  /// 解析 `rid:type,rid:type` 形式的资源列表
+  static List<(int, int)> _parseFavResources(String resources) {
+    final result = <(int, int)>[];
+    for (final part in resources.split(',')) {
+      final seg = part.trim().split(':');
+      if (seg.length < 2) continue;
+      final rid = int.tryParse(seg[0]);
+      final type = int.tryParse(seg[1]);
+      if (rid != null && type != null && rid > 0) {
+        result.add((rid, type));
+      }
+    }
+    return result;
+  }
+
+  static List<int> _parseFavFolderIds(String? ids) {
+    if (ids == null || ids.isEmpty) return const [];
+    return ids
+        .split(',')
+        .map((e) => int.tryParse(e.trim()))
+        .whereType<int>()
+        .toList();
+  }
+
+  /// 本地收藏需要视频标题/封面/UP/播放量等，用公开接口补齐
+  static Future<VideoDetailData?> _localFavVideoDetail(int rid) async {
+    final res = await VideoHttp.videoIntro(bvid: IdUtils.av2bv(rid));
+    return res.dataOrNull;
   }
 }

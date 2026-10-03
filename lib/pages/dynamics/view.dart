@@ -10,6 +10,7 @@ import 'package:PiliPlus/pages/dynamics_create/view.dart';
 import 'package:PiliPlus/pages/dynamics_tab/view.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
+import 'package:PiliPlus/utils/local_follow.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' hide DraggableScrollableSheet;
 
@@ -29,8 +30,10 @@ class _DynamicsPageState extends CommonPageState<DynamicsPage>
   @override
   bool get wantKeepAlive => true;
 
-  Widget _createDynamicBtn(ColorScheme colorScheme, {bool isRight = true}) =>
-      Container(
+  Widget _createDynamicBtn(ColorScheme colorScheme, {bool isRight = true}) {
+    // 未登录时不能发布动态（图片上传与提交都要登录态），直接不显示入口
+    if (LocalFollow.enabled) return const SizedBox.shrink();
+    return Container(
         width: 34,
         height: 34,
         margin: isRight ? const .only(right: 16) : const .only(left: 16),
@@ -50,7 +53,7 @@ class _DynamicsPageState extends CommonPageState<DynamicsPage>
           ),
         ),
       );
-
+  }
   Widget upPanelPart(ColorScheme colorScheme) {
     final isTop = upPanelPosition == .top;
     final needBg = upPanelPosition.index > 2;
