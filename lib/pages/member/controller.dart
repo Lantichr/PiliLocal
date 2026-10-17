@@ -202,9 +202,11 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
   );
 
   void blockUser(BuildContext context) {
-    // 未登录时拉黑到本地黑名单
-    if (!account.isLogin && !LocalBlack.enabled) {
-      SmartDialog.showToast('账号未登录');
+    // 未登录时直接写入本地黑名单：集合就是推荐流过滤用的 Pref.blackMids，
+    // LocalBlack 额外记录昵称/头像，供黑名单管理页展示。
+    if (!account.isLogin) {
+      LocalBlack.block(mid, uname: username, face: userAvatar);
+      SmartDialog.showToast('已加入本地黑名单');
       return;
     }
     showDialog(
@@ -214,9 +216,16 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
         content: Text(relation.value != 128 ? '确定拉黑UP主?' : '从黑名单移除UP主'),
         actions: [
           TextButton(
+            onPressed: () {
+              Get.back();
+              Pref.setBlackMid(mid);
+            },
+            child: const Text('本地屏蔽'),
+          ),
+          TextButton(
             onPressed: Get.back,
             child: Text(
-              '点错了',
+              '取消',
               style: TextStyle(color: Theme.of(context).colorScheme.outline),
             ),
           ),

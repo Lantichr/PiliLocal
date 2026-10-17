@@ -18,7 +18,7 @@ abstract final class BlackHttp {
       return Success(LocalBlack.list(pn: pn, ps: ps));
     }
     final res = await Request().get(
-      Api.blackLst,
+      Api.blackList,
       queryParameters: {
         'pn': pn,
         'ps': ps,

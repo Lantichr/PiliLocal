@@ -3,11 +3,20 @@ import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
+import 'package:PiliPlus/models/common/later_view_type.dart';
+import 'package:PiliPlus/models/common/mine_tab_type.dart';
 import 'package:PiliPlus/models/common/theme/theme_type.dart';
 import 'package:PiliPlus/models/user/info.dart';
 import 'package:PiliPlus/models/user/stat.dart';
 import 'package:PiliPlus/models_new/fav/fav_folder/data.dart';
-import 'package:PiliPlus/pages/common/common_data_controller.dart';
+import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
+import 'package:PiliPlus/models_new/history/data.dart';
+import 'package:PiliPlus/models_new/history/list.dart';
+import 'package:PiliPlus/models_new/later/data.dart';
+import 'package:PiliPlus/models_new/later/list.dart';
+import 'package:PiliPlus/models_new/sub/sub/data.dart';
+import 'package:PiliPlus/models_new/sub/sub/list.dart';
+import 'package:PiliPlus/pages/common/common_list_controller.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
@@ -22,12 +31,9 @@ import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
-class MineController extends CommonDataController<FavFolderData, FavFolderData>
-    with AccountMixin {
+class MineController extends GetxController with AccountMixin {
   @override
   AccountService accountService = Get.find<AccountService>();
-
-  int? favFolderCount;
 
   // 用户信息 头像、昵称、lv
   final Rx<UserInfoData> userInfo = UserInfoData().obs;
@@ -71,9 +77,39 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     ),
   ];
 
+  late final Set<MineTabType> mineTabs;
+  FavCtr? favCtr;
+  HistoryCtr? historyCtr;
+  LaterCtr? laterCtr;
+  SubCtr? subCtr;
+
+  Iterable<MineRefreshMixin> tabCtr() sync* {
+    if (favCtr != null) yield favCtr!;
+    if (historyCtr != null) yield historyCtr!;
+    if (laterCtr != null) yield laterCtr!;
+    if (subCtr != null) yield subCtr!;
+  }
+
+  void _initTabs() {
+    mineTabs = Pref.mineTabs;
+    for (final tab in mineTabs) {
+      switch (tab) {
+        case .favorite:
+          favCtr = FavCtr();
+        case .history:
+          historyCtr = HistoryCtr();
+        case .later:
+          laterCtr = LaterCtr();
+        case .sub:
+          subCtr = SubCtr();
+      }
+    }
+  }
+
   @override
   void onInit() {
     super.onInit();
+    _initTabs();
     if (!accountService.isLogin.value) {
       // 未登录：关注数来自本地
       if (LocalFollow.enabled) {
@@ -83,11 +119,11 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
       }
       return;
     }
-    UserInfoData? userInfoCache = Pref.userInfoCache;
+    final userInfoCache = Pref.userInfoCache;
     if (userInfoCache != null) {
       userInfo.value = userInfoCache;
-      queryData();
       queryUserInfo();
+      tabCtr().forEach((ctr) => ctr.queryData());
     }
   }
 
@@ -102,13 +138,7 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     userStat.value = UserStat(following: LocalFollow.count);
   }
 
-  bool get isLogin {
-    if (!accountService.isLogin.value) {
-      // SmartDialog.showToast('账号未登录');
-      return false;
-    }
-    return true;
-  }
+  bool get isLogin => accountService.isLogin.value;
 
   Future<void> queryUserInfo() async {
     final res = await UserHttp.userInfo();
@@ -143,22 +173,6 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     if (res case Success(:final response)) {
       userStat.value = response;
     }
-  }
-
-  @override
-  bool customHandleResponse(bool isRefresh, Success<FavFolderData> response) {
-    favFolderCount = response.response.count;
-    loadingState.value = response;
-    return true;
-  }
-
-  @override
-  Future<LoadingState<FavFolderData>> customGetData() {
-    return FavHttp.userfavFolder(
-      pn: 1,
-      ps: 20,
-      mid: Accounts.main.mid,
-    );
   }
 
   static void onChangeAnonymity() {
@@ -305,22 +319,20 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     }
   }
 
-  @override
   Future<void> onRefresh({bool isManual = true}) {
     if (!accountService.isLogin.value) {
-      // 未登录：只刷新本地关注数
+      // 未登录：只刷新本地关注数（滚动由各 tab 各自的 controller 负责）
       if (LocalFollow.enabled) {
         _syncLocalStat();
-        return Future.sync(scrollController.jumpToTop);
       }
       return Future.syncValue(null);
     }
-    queryUserInfo();
-    return super.onRefresh().whenComplete(() {
-      if (isManual) {
-        scrollController.jumpToTop();
-      }
-    });
+    if (isManual) {
+      queryUserInfo();
+    }
+    return Future.wait(
+      tabCtr().map((ctr) => ctr.onRefresh(isManual: isManual)),
+    );
   }
 
   @override
@@ -330,8 +342,118 @@ class MineController extends CommonDataController<FavFolderData, FavFolderData>
     } else {
       userInfo.value = UserInfoData();
       userStat.value = const UserStat();
-      loadingState.value = LoadingState.loading();
+      tabCtr().forEach(
+        (ctr) => ctr.loadingState.value = LoadingState.loading(),
+      );
       if (LocalFollow.enabled) _syncLocalStat();
     }
   }
+}
+
+const _ps = 20;
+
+mixin MineRefreshMixin<R, T> on CommonListController<R, T> {
+  int? count;
+
+  @override
+  void checkIsEnd(int length) {
+    if (count != null && length >= count!) {
+      isEnd = true;
+    }
+  }
+
+  @override
+  Future<void> onRefresh({bool isManual = true}) {
+    count = null;
+    if (isManual) {
+      return super.onRefresh().whenComplete(scrollController.jumpToTop);
+    }
+    return super.onRefresh();
+  }
+}
+
+class FavCtr extends CommonListController<FavFolderData, FavFolderInfo>
+    with MineRefreshMixin {
+  @override
+  List<FavFolderInfo>? getDataList(FavFolderData response) {
+    count = response.count;
+    if (response.hasMore == false) isEnd = true;
+    return response.list;
+  }
+
+  @override
+  Future<LoadingState<FavFolderData>> customGetData() => FavHttp.userfavFolder(
+    pn: page,
+    ps: _ps,
+    mid: Accounts.main.mid,
+  );
+}
+
+class HistoryCtr extends CommonListController<HistoryData, HistoryItemModel>
+    with MineRefreshMixin {
+  int? viewAt;
+  int? max;
+
+  @override
+  List<HistoryItemModel>? getDataList(HistoryData response) {
+    final last = response.list?.lastOrNull;
+    if (last == null) {
+      isEnd = true;
+      max = viewAt = null;
+    } else {
+      isEnd = false;
+      max = last.history.oid;
+      viewAt = last.viewAt;
+    }
+    return response.list;
+  }
+
+  @override
+  Future<LoadingState<HistoryData>> customGetData() => UserHttp.historyList(
+    type: 'all',
+    viewAt: viewAt,
+    max: max,
+    ps: _ps,
+    account: Accounts.history,
+  );
+
+  @override
+  Future<void> onRefresh({bool isManual = true}) {
+    viewAt = null;
+    max = null;
+    return super.onRefresh(isManual: isManual);
+  }
+}
+
+class LaterCtr extends CommonListController<LaterData, LaterItemModel>
+    with MineRefreshMixin {
+  @override
+  List<LaterItemModel>? getDataList(LaterData response) {
+    count = response.count;
+    return response.list;
+  }
+
+  @override
+  Future<LoadingState<LaterData>> customGetData() => UserHttp.seeYouLater(
+    page: page,
+    ps: _ps,
+    viewed: LaterViewType.all.type,
+  );
+}
+
+class SubCtr extends CommonListController<SubData, SubItemModel>
+    with MineRefreshMixin {
+  @override
+  List<SubItemModel>? getDataList(SubData response) {
+    count = response.count;
+    if (response.hasMore == false) isEnd = true;
+    return response.list;
+  }
+
+  @override
+  Future<LoadingState<SubData>> customGetData() => UserHttp.userSubFolder(
+    pn: page,
+    ps: _ps,
+    mid: Accounts.main.mid,
+  );
 }
