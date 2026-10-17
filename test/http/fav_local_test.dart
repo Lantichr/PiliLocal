@@ -19,6 +19,9 @@ void main() {
     Hive.init(tempDir.path);
     GStorage.localFav = await Hive.openBox<String>('localFav');
     GStorage.localCache = await Hive.openBox('localCache');
+    // 上游把 buvid 移到 SettingBoxKey 后，GrpcHeaders/LoginUtils 会读 Pref._setting，
+    // 不打开这个箱子会在调用链路里抛 LateInitializationError。
+    GStorage.setting = await Hive.openBox('setting');
   });
 
   setUp(() => GStorage.localFav.clear());

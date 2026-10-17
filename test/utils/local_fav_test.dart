@@ -15,6 +15,8 @@ void main() {
     GStorage.localFav = await Hive.openBox<String>('localFav');
     // LocalFav.enabled 会构造 AnonymousAccount（生成 buvid），需要 localCache
     GStorage.localCache = await Hive.openBox('localCache');
+    // buvid 现在存在 setting 箱（上游把 buvid 移到 SettingBoxKey）
+    GStorage.setting = await Hive.openBox('setting');
   });
 
   setUp(() => GStorage.localFav.clear());

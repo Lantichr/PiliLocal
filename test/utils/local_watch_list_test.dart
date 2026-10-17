@@ -13,6 +13,8 @@ void main() {
     Hive.init(tempDir.path);
     GStorage.localWatchList = await Hive.openBox<String>('localWatchList');
     GStorage.watchProgress = await Hive.openBox<int>('watchProgress');
+    // Pref.buvid 现在读 setting 箱（上游把 buvid 移到 SettingBoxKey）
+    GStorage.setting = await Hive.openBox('setting');
   });
 
   setUp(() async {
