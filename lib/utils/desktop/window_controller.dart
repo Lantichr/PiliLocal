@@ -7,8 +7,7 @@ import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
-import 'package:nativeapi/nativeapi.dart' as nativeapi;
-import 'package:window_manager/window_manager.dart';
+import 'package:nativeapi/nativeapi.dart';
 
 class WindowController {
   WindowController._();
@@ -16,8 +15,8 @@ class WindowController {
   static final WindowController _instance = WindowController._();
 
   int? _windowId;
-  nativeapi.Window? _window;
-  nativeapi.Window? get window => _window;
+  Window? _window;
+  Window? get window => _window;
 
   double? _opacity = 1.0;
 
@@ -91,6 +90,11 @@ class WindowController {
         break;
       case WindowOcclusionChangedEvent():
         break;
+      case WindowDockedEvent():
+        break;
+      case WindowUndockedEvent():
+        break;
+      case WindowScaleFactorChangedEvent():
     }
   }
 
@@ -158,8 +162,8 @@ class WindowController {
 
   void show() {
     _window
-      ?..focus()
-      ..show();
+      ?..show()
+      ..focus();
     // 显示后必须显式恢复不透明度：_hide() 用的是 WS_EX_LAYERED 的整体 alpha，
     // 只作用于客户区；一旦 0.0 没被恢复，窗口会停在「只剩边框、内容全透明」。
     // 不能只依赖 WindowFocusedEvent —— show() 并不保证触发它（见 issue #571）。

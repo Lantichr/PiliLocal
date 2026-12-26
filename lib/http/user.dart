@@ -260,7 +260,7 @@ abstract final class UserHttp {
   }
 
   // 移除已观看
-  static Future<LoadingState<void>> toViewDel({required String aids}) async {
+  static Future<LoadingState<void>> toViewDel({required Object aids}) async {
     if (LocalWatchList.enabled) {
       LocalWatchList.delLater(aids);
       SmartDialog.showToast('yeah！成功移除');
