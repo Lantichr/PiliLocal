@@ -259,9 +259,9 @@ abstract final class LocalWatchList {
     );
   }
 
-  /// 移除稍后再看，[aids] 为逗号分隔的 aid 列表（与服务端接口一致）
-  static void delLater(String aids) {
-    for (final aid in aids.split(',')) {
+  /// 移除稍后再看，[aids] 为 aid（int）或逗号分隔的 aid 列表（与服务端接口一致）
+  static void delLater(Object aids) {
+    for (final aid in aids.toString().split(',')) {
       final trimmed = aid.trim();
       if (trimmed.isEmpty) continue;
       _box.delete('$_laterPrefix$trimmed');
@@ -404,7 +404,10 @@ class _LaterRecord {
   Dimension? get dimension {
     final width = data['width'] as int?;
     final height = data['height'] as int?;
-    if (width == null && height == null) return null;
+    // 上游 Dimension 现在要求 width/height 都非空，缺一个就当作没有尺寸
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return null;
+    }
     return Dimension(width: width, height: height);
   }
 
