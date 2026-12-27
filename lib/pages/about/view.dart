@@ -266,6 +266,13 @@ Commit Hash: ${BuildConfig.commitHash}''',
                   onTap: () => showDataImportExportDialog(context),
                 ),
                 ListTile(
+                  title: const Text('导入/导出本地数据'),
+                  subtitle: const Text('收藏夹、关注、观看记录、进度等（不含账号信息）'),
+                  dense: false,
+                  leading: const Icon(Icons.import_export_outlined),
+                  onTap: () => showLocalDataImportExportDialog(context),
+                ),
+                ListTile(
                   title: const Text('重置所有设置'),
                   leading: const Icon(Icons.settings_backup_restore_outlined),
                   onTap: () => showDialog(

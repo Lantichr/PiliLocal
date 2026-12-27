@@ -9,6 +9,7 @@ import 'package:PiliPlus/utils/config_archive.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/extension/file_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
+import 'package:PiliPlus/utils/local_data_archive.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
@@ -339,6 +340,138 @@ Future<void> showDataImportExportDialog(BuildContext context) {
             onPressed: () {
               Get.back();
               _importAllDataFromArchive(pageContext);
+            },
+          ),
+        ],
+      );
+    },
+  );
+}
+
+Future<void> _exportLocalDataToArchive() async {
+  final name =
+      'piliplus_local_data_'
+      '${DateFormatUtils.only0_9.format(DateTime.now())}.zip';
+  if (PlatformUtils.isDesktop) {
+    final path = await FilePicker.saveFile(
+      fileName: name,
+      bytes: Uint8List(0),
+    );
+    if (path == null) {
+      SmartDialog.showToast("取消保存");
+      return;
+    }
+    try {
+      final out = OutputFileStream(path.toFilePath());
+      LocalDataArchive.export(out);
+      await out.close();
+    } catch (e) {
+      SmartDialog.showToast('导出失败：$e');
+      File.fromUri(path).tryDel();
+      return;
+    }
+  } else {
+    final out = OutputMemoryStream();
+    try {
+      LocalDataArchive.export(out);
+    } catch (e) {
+      out.closeSync();
+      SmartDialog.showToast('导出失败：$e');
+      return;
+    }
+    final path = await FilePicker.saveFile(
+      fileName: name,
+      bytes: out.getBytes(),
+    );
+    out.closeSync();
+    if (path == null) {
+      SmartDialog.showToast("取消保存");
+    }
+  }
+}
+
+Future<void> _importLocalDataFromArchive(BuildContext context) async {
+  final result = await FilePicker.pickFile(
+    type: .custom,
+    allowedExtensions: const ['zip'],
+  );
+  if (result == null) return;
+
+  final Uint8List bytes;
+  try {
+    bytes = await result.readAsBytes();
+  } catch (e) {
+    SmartDialog.showToast('读取文件失败：$e');
+    return;
+  }
+
+  if (!context.mounted) return;
+
+  final mode = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('导入本地数据'),
+      content: const Text(
+        '压缩包内是本地模式的数据：收藏夹、关注、观看记录、稍后再看、播放进度、'
+        '黑名单、不感兴趣（不含账号信息）。\n\n'
+        '· 合并：保留本机现有数据，只补充缺少的条目；同一视频取较新的记录\n'
+        '· 覆盖：先清空本机现有的本地数据，再按压缩包恢复\n\n'
+        '此操作不可撤销。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: Get.back,
+          child: Text(
+            '取消',
+            style: TextStyle(color: ColorScheme.of(context).outline),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Get.back(result: 'merge'),
+          child: const Text('合并'),
+        ),
+        TextButton(
+          onPressed: () => Get.back(result: 'replace'),
+          child: const Text('覆盖'),
+        ),
+      ],
+    ),
+  );
+  if (mode == null) return;
+
+  try {
+    final summary = await LocalDataArchive.import(
+      bytes,
+      replace: mode == 'replace',
+    );
+    SmartDialog.showToast('导入成功：$summary');
+  } catch (e) {
+    SmartDialog.showToast('导入失败：$e');
+  }
+}
+
+Future<void> showLocalDataImportExportDialog(BuildContext context) {
+  final pageContext = context;
+  return showDialog(
+    context: context,
+    builder: (context) {
+      const style = TextStyle(fontSize: 15);
+      return SimpleDialog(
+        clipBehavior: .hardEdge,
+        title: const Text('导入/导出本地数据'),
+        children: [
+          DialogOption(
+            child: const Text('导出到压缩包', style: style),
+            onPressed: () {
+              Get.back();
+              _exportLocalDataToArchive();
+            },
+          ),
+          DialogOption(
+            child: const Text('从压缩包导入', style: style),
+            onPressed: () {
+              Get.back();
+              _importLocalDataFromArchive(pageContext);
             },
           ),
         ],
